@@ -1,0 +1,6 @@
+@font-face {
+  font-family: "Overpass";
+  font-style: normal;
+  font-weight: 400;
+  src: local("Overpass"), url(../fonts/Overpass-Regular.ttf) format("truetype");
+}

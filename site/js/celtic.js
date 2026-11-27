@@ -359,6 +359,7 @@ function render() {
   owner = t.owner;
   $e("knot").innerHTML = svgMarkup(false);
   renderStats();
+  laserInfo();
 }
 function renderStats() {
   let cross = 0, breaks = 0;
@@ -469,7 +470,7 @@ function writeUrl() {
 function readUrl() {
   const q = new URLSearchParams(location.hash.slice(1));
   const c = parseInt(q.get("cols"), 10), r = parseInt(q.get("rows"), 10);
-  if (!(c >= 2 && c <= 16 && r >= 2 && r <= 16 && q.get("k"))) return false;
+  if (!(c >= 2 && c <= 32 && r >= 2 && r <= 24 && q.get("k"))) return false;
   opts.cols = c;
   opts.rows = r;
   grid = makeGrid();
@@ -556,6 +557,53 @@ function download(name, href) {
 function saveSvg() {
   download("celtic-knot.svg", URL.createObjectURL(new Blob([svgMarkup(true)], { type: "image/svg+xml" })));
 }
+// everything laser-core.js needs, taken from the current knot
+function laserKnot() {
+  const t = trace(grid, st);
+  const crossings = innerCrossings(grid)
+    .filter(([X, Y]) => st[idx(grid, X, Y)] === CROSS)
+    .map(([X, Y]) => {
+      const back = (X % 2 === 0) !== opts.flip;
+      return back ? [P(X - 0.5, Y - 0.5), P(X + 0.5, Y + 0.5)] : [P(X - 0.5, Y + 0.5), P(X + 0.5, Y - 0.5)];
+    });
+  return {
+    loopPaths: t.loops.map((pts) => loopPath(pts, 0.45)),
+    crossings,
+    w: U * (0.22 + (opts.band / 100) * 0.4),
+    ow: Math.max(1.5, U * 0.07),
+    vw: grid.W * U + 2 * M,
+    vh: grid.H * U + 2 * M,
+    widthMm: null,
+  };
+}
+function laserOpts() {
+  const k = laserKnot();
+  const mm = parseFloat($e("laser-mm").value);
+  k.widthMm = mm > 0 ? mm : null;
+  const br = parseFloat($e("laser-bridge").value);
+  k.bridgeMm = br > 0 ? br : null;
+  return k;
+}
+// size of the design in mm; any change to knot or settings makes an earlier test result stale
+function laserInfo() {
+  const k = laserOpts();
+  $e("laser-size").textContent = k.widthMm
+    ? `Design size: ${k.widthMm} x ${(Math.round((k.vh / k.vw) * k.widthMm * 10) / 10)} mm (width x height).`
+    : "Enter a width in mm.";
+  $e("laser-note").textContent = "Not tested yet. Press Test to check that the board stays in one piece.";
+}
+function laserResult() {
+  const r = buildLaserSvg(laserOpts(), ClipperLib);
+  $e("laser-note").textContent =
+    r.boardPieces === 1
+      ? `OK: ${r.ribbons} ribbon outlines. The board stays in one piece.` + (r.bridgeMm ? ` Bridges are ${r.bridgeMm.toFixed(2)} mm wide.` : "")
+      : `Warning: the board falls into ${r.boardPieces} pieces. Make the bands narrower or change the knot.`;
+  return r;
+}
+function saveLaser() {
+  const r = laserResult();
+  download("celtic-knot-laser.svg", URL.createObjectURL(new Blob([r.svg], { type: "image/svg+xml" })));
+}
 function savePng() {
   const img = new Image();
   const svg = svgMarkup(true);
@@ -611,6 +659,10 @@ function initCeltic() {
   });
   $e("export-png").addEventListener("click", savePng);
   $e("export-svg").addEventListener("click", saveSvg);
+  $e("export-laser").addEventListener("click", saveLaser);
+  $e("test-laser").addEventListener("click", laserResult);
+  $e("laser-mm").addEventListener("input", laserInfo);
+  $e("laser-bridge").addEventListener("input", laserInfo);
   const k = $e("knot");
   k.addEventListener("pointerdown", down);
   k.addEventListener("pointermove", move);

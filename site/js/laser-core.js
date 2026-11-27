@@ -91,7 +91,7 @@
     const size = mm ? ` width="${mm}mm" height="${f((vh / vw) * mm)}mm"` : ` width="${f(vw)}" height="${f(vh)}"`;
     const svg =
       `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${f(vw)} ${f(vh)}"${size}>` +
-      `<path id="cut" fill="none" stroke="#ff0000" stroke-width="0.1" vector-effect="non-scaling-stroke" d="${cut}"/>` +
+      `<path id="cut" fill="#ff0000" fill-rule="evenodd" stroke="#ff0000" stroke-width="0.1" vector-effect="non-scaling-stroke" d="${cut}"/>` +
       `</svg>`;
     return { svg, ribbons: ribbons.length, boardPieces, strands: k.loopPaths.length, bridgeMm: mm ? (ow * mm) / vw : null };
   }

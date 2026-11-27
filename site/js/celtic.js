@@ -591,6 +591,7 @@ function laserInfo() {
     ? `Design size: ${k.widthMm} x ${(Math.round((k.vh / k.vw) * k.widthMm * 10) / 10)} mm (width x height).`
     : "Enter a width in mm.";
   $e("laser-note").textContent = "Not tested yet. Press Test to check that the board stays in one piece.";
+  $e("laser-preview-panel").hidden = true;
 }
 function laserResult() {
   const r = buildLaserSvg(laserOpts(), ClipperLib);
@@ -598,6 +599,8 @@ function laserResult() {
     r.boardPieces === 1
       ? `OK: ${r.ribbons} ribbon outlines. The board stays in one piece.` + (r.bridgeMm ? ` Bridges are ${r.bridgeMm.toFixed(2)} mm wide.` : "")
       : `Warning: the board falls into ${r.boardPieces} pieces. Make the bands narrower or change the knot.`;
+  $e("laser-preview").innerHTML = r.svg;
+  $e("laser-preview-panel").hidden = false;
   return r;
 }
 function saveLaser() {

@@ -12,6 +12,10 @@
   cursor: crosshair;
 }
 /* the grid and the breaks, drawn over the knot while editing */
+#knot .blocked rect {
+  fill: #e0533d;
+  fill-opacity: 0.2;
+}
 #knot .grid circle {
   fill: #e0533d;
   opacity: 0.55;

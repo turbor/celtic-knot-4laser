@@ -66,6 +66,7 @@ const SYMS = {
 const TOOLS = {
   draw: { name: "Draw breaks" },
   erase: { name: "Erase" },
+  block: { name: "Block cells" },
 };
 const PRESETS = {
   plait: { name: "Plait" },
@@ -93,6 +94,8 @@ let grid = null;
 let st = null;
 let loops = [];
 let owner = null; // segment -> strand number
+let blk = null; // blocked cells, one entry per cell (cw * ch)
+let hidden = new Set(); // strands not drawn: the rings inside blocked cells
 let drag = null;
 
 const $e = (id) => document.getElementById(id);
@@ -157,7 +160,47 @@ function trace(g, s) {
     }
   return { loops: out, owner: (x2, y2) => seen[x2 * KW + y2] - 1 };
 }
-const countLoops = (g, s) => trace(g, s).loops.length;
+// every blocked cell holds exactly one ring of its own, which is not a strand
+const countLoops = (g, s) => trace(g, s).loops.length - blockedCount();
+
+// ---------------------------------------------------------------- blocked cells
+
+// A blocked cell gets a break on all four sides: its bands close into a small
+// ring of their own, which is not drawn, and the bands around it turn back.
+const blankBlk = () => new Uint8Array(grid.cw * grid.ch);
+const cellAt = (g, cx, cy) => (cx > 0 && cy > 0 && cx < g.W && cy < g.H ? ((cy - 1) / 2) * g.cw + (cx - 1) / 2 : -1);
+const cellCenter = (c) => [2 * (c % grid.cw) + 1, 2 * Math.floor(c / grid.cw) + 1];
+const blockedCount = () => blk.reduce((a, v) => a + v, 0);
+const cellSides = (cx, cy) => [[cx, cy - 1, H], [cx, cy + 1, H], [cx - 1, cy, V], [cx + 1, cy, V]];
+// a crossing on a side of a blocked cell must stay a break
+function locked(X, Y) {
+  const cells = X % 2 ? [[X, Y - 1], [X, Y + 1]] : [[X - 1, Y], [X + 1, Y]];
+  return cells.some(([cx, cy]) => blk[cellAt(grid, cx, cy)] === 1);
+}
+function applyBlocks(s) {
+  for (let c = 0; c < blk.length; c++)
+    if (blk[c]) for (const [X, Y, v] of cellSides(...cellCenter(c))) if (isInner(grid, X, Y)) s[idx(grid, X, Y)] = v;
+  return s;
+}
+// the ring of each blocked cell, found by the piece of band in its top right quarter
+function blockedLoops(t) {
+  const out = new Set();
+  for (let c = 0; c < blk.length; c++)
+    if (blk[c]) {
+      const [cx, cy] = cellCenter(c);
+      out.add(t.owner(2 * cx + 1, 2 * cy - 1));
+    }
+  return out;
+}
+function setBlock(cx, cy, v) {
+  for (const t of mirrors(grid)) {
+    const [a, b] = t(cx, cy), c = cellAt(grid, a, b);
+    if (blk[c] === v) continue;
+    blk[c] = v;
+    if (!v) for (const [X, Y] of cellSides(a, b)) if (isInner(grid, X, Y) && !locked(X, Y)) st[idx(grid, X, Y)] = CROSS;
+  }
+  applyBlocks(st);
+}
 
 // ---------------------------------------------------------------- symmetry
 
@@ -176,7 +219,7 @@ function mirrors(g) {
 function setSym(X, Y, v) {
   for (const t of mirrors(grid)) {
     const [x2, y2] = t(X, Y);
-    st[idx(grid, x2, y2)] = v;
+    if (!locked(x2, y2)) st[idx(grid, x2, y2)] = v;
   }
 }
 function orbits(g) {
@@ -203,6 +246,7 @@ function joinStrands(s, rand) {
     const orbs = orbits(grid);
     for (let pass = 0; pass < 4 && cur > 1; pass++)
       for (const orb of shuffle(orbs.slice(), rand)) {
+        if (orb.some((k) => locked(k % (grid.W + 1), Math.floor(k / (grid.W + 1))))) continue;
         const was = s[orb[0]];
         for (const o of shuffle([CROSS, H, V].filter((o) => o !== was), rand)) {
           orb.forEach((k) => (s[k] = o));
@@ -247,7 +291,7 @@ function preset(name) {
     wall(s, cw, 0, cw, Hh);
   }
   if (name === "rings") for (let d = 2; 2 * d < Math.min(W, Hh); d += 2) rect(s, d, d, W - d, Hh - d);
-  st = s;
+  st = applyBlocks(s);
   update();
 }
 // random walls, mirrored, then joined into one strand if asked
@@ -272,6 +316,7 @@ function randomKnot() {
           s[idx(g, a, b)] = tmp[idx(g, cx, cy)];
         }
   }
+  applyBlocks(s);
   if (opts.single) joinStrands(s, rand);
   st = s;
   update();
@@ -309,7 +354,7 @@ function svgMarkup(forExport) {
   const w = U * (0.22 + (opts.band / 100) * 0.4);
   const ow = Math.max(1.5, U * 0.07);
   const k = 0.45;
-  const multi = opts.colors && loops.length > 1;
+  const multi = opts.colors && loops.length - hidden.size > 1;
   const color = (i) => (opts.style === "outline" ? L.bg : multi ? L.strands[i % L.strands.length] : L.band);
   // three strokes per band: the dark edge, the band, and a center line for "double"
   // (the over pieces pass a longer path for the band, so it covers the soft end of their edge)
@@ -321,7 +366,7 @@ function svgMarkup(forExport) {
   let s = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${vw} ${vh}" width="${vw}" height="${vh}"${forExport ? "" : ' class="plain"'}>`;
   s += `<rect width="${vw}" height="${vh}" fill="${L.bg}"/>`;
   s += `<g fill="none" stroke-linejoin="round">`;
-  loops.forEach((pts, i) => (s += strokes(loopPath(pts, k), i, "")));
+  loops.forEach((pts, i) => (s += hidden.has(i) ? "" : strokes(loopPath(pts, k), i, "")));
   // the over/under: at each crossing, draw the band that goes over once more
   for (const [X, Y] of innerCrossings(g)) {
     if (st[idx(g, X, Y)] !== CROSS) continue;
@@ -338,6 +383,13 @@ function svgMarkup(forExport) {
   }
   s += "</g>";
   if (!forExport && opts.grid) {
+    s += `<g class="blocked">`;
+    for (let c = 0; c < blk.length; c++)
+      if (blk[c]) {
+        const [x, y] = P(...cellCenter(c).map((v) => v - 1));
+        s += `<rect x="${x}" y="${y}" width="${2 * U}" height="${2 * U}"/>`;
+      }
+    s += `</g>`;
     s += `<g class="grid">`;
     for (let Y = 0; Y <= g.H; Y++)
       for (let X = Y % 2; X <= g.W; X += 2) s += `<circle cx="${P(X, Y)[0]}" cy="${P(X, Y)[1]}" r="2.2"/>`;
@@ -357,24 +409,27 @@ function render() {
   const t = trace(grid, st);
   loops = t.loops;
   owner = t.owner;
+  hidden = blockedLoops(t);
   $e("knot").innerHTML = svgMarkup(false);
   renderStats();
   laserInfo();
 }
 function renderStats() {
+  const n = loops.length - hidden.size;
   let cross = 0, breaks = 0;
   for (const [X, Y] of innerCrossings(grid)) st[idx(grid, X, Y)] === CROSS ? cross++ : breaks++;
   const tile = (k, v) => `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div></div>`;
   $e("stats").innerHTML =
     tile("Grid", `${opts.cols} × ${opts.rows}`) +
-    tile("Strands", loops.length === 1 ? "1 &#10003;" : loops.length) +
+    tile("Strands", n === 1 ? "1 &#10003;" : n) +
     tile("Crossings", cross) +
-    tile("Breaks", breaks);
-  $e("join").disabled = loops.length === 1;
+    tile("Breaks", breaks) +
+    tile("Blocked cells", blockedCount());
+  $e("join").disabled = n <= 1;
   $e("strand-note").textContent =
-    loops.length === 1
+    n === 1
       ? "A single strand: one endless band weaves through the whole knot."
-      : `${loops.length} strands woven together.`;
+      : `${n} strands woven together.`;
 }
 
 // ---------------------------------------------------------------- painting breaks
@@ -394,8 +449,24 @@ function nearestCrossing(fx, fy) {
     }
   return best;
 }
+// the blocked cell under the pointer, as its center
+function cellUnder(fx, fy) {
+  const cx = 2 * Math.floor(fx / 2) + 1, cy = 2 * Math.floor(fy / 2) + 1;
+  return cellAt(grid, cx, cy) < 0 ? null : [cx, cy];
+}
 function down(e) {
   const [fx, fy] = gridPoint(e);
+  if (opts.tool === "block") {
+    const cell = cellUnder(fx, fy);
+    if (!cell) return;
+    e.preventDefault();
+    $e("knot").setPointerCapture(e.pointerId);
+    // the first cell decides: block (or unblock) every cell the drag passes
+    drag = { block: blk[cellAt(grid, ...cell)] ? 0 : 1 };
+    setBlock(...cell, drag.block);
+    render();
+    return;
+  }
   const c = nearestCrossing(fx, fy);
   if (!c) return;
   e.preventDefault();
@@ -406,6 +477,14 @@ function down(e) {
 function move(e) {
   if (!drag) return;
   const [fx, fy] = gridPoint(e);
+  if (drag.block !== undefined) {
+    const cell = cellUnder(fx, fy);
+    if (cell && blk[cellAt(grid, ...cell)] !== drag.block) {
+      setBlock(...cell, drag.block);
+      render();
+    }
+    return;
+  }
   if (opts.tool === "erase") {
     const c = nearestCrossing(fx, fy);
     if (c) paint(c, CROSS);
@@ -431,7 +510,7 @@ function move(e) {
 function up() {
   if (!drag) return;
   // a click without dragging turns a crossing into a break, then the other break, then back
-  if (opts.tool === "draw" && !drag.axis) {
+  if (opts.tool === "draw" && drag.block === undefined && !drag.axis) {
     const [X, Y] = drag.c;
     setSym(X, Y, (st[idx(grid, X, Y)] + 1) % 3);
   }
@@ -464,8 +543,20 @@ function decode(str) {
   }
   return s;
 }
+// blocked cells: 4 cells per hex digit
+function encodeBlk() {
+  let out = "";
+  for (let i = 0; i < blk.length; i += 4) out += ((blk[i] | 0) | ((blk[i + 1] | 0) << 1) | ((blk[i + 2] | 0) << 2) | ((blk[i + 3] | 0) << 3)).toString(16);
+  return out;
+}
+function decodeBlk(str) {
+  const b = blankBlk();
+  if (str && str.length === Math.ceil(b.length / 4)) for (let i = 0; i < b.length; i++) b[i] = (parseInt(str[i >> 2], 16) >> (i & 3)) & 1;
+  return b;
+}
 function writeUrl() {
-  history.replaceState(null, "", `#cols=${opts.cols}&rows=${opts.rows}&k=${encode()}`);
+  const b = blockedCount() ? `&b=${encodeBlk()}` : "";
+  history.replaceState(null, "", `#cols=${opts.cols}&rows=${opts.rows}&k=${encode()}${b}`);
 }
 function readUrl() {
   const q = new URLSearchParams(location.hash.slice(1));
@@ -474,7 +565,9 @@ function readUrl() {
   opts.cols = c;
   opts.rows = r;
   grid = makeGrid();
+  blk = decodeBlk(q.get("b"));
   st = decode(q.get("k"));
+  if (st) applyBlocks(st);
   return !!st;
 }
 
@@ -545,6 +638,14 @@ function resize() {
     const x2 = X + dx, y2 = Y + dy;
     if (isInner(grid, x2, y2)) st[idx(grid, x2, y2)] = olds[idx(old, X, Y)];
   }
+  const oldb = blk;
+  blk = blankBlk();
+  for (let c = 0; c < oldb.length; c++) {
+    if (!oldb[c]) continue;
+    const i = (c % old.cw) + dx / 2, j = Math.floor(c / old.cw) + dy / 2;
+    if (i >= 0 && j >= 0 && i < grid.cw && j < grid.ch) blk[j * grid.cw + i] = 1;
+  }
+  applyBlocks(st);
   update();
 }
 
@@ -567,7 +668,10 @@ function laserKnot() {
       return back ? [P(X - 0.5, Y - 0.5), P(X + 0.5, Y + 0.5)] : [P(X - 0.5, Y + 0.5), P(X + 0.5, Y - 0.5)];
     });
   return {
-    loopPaths: t.loops.map((pts) => loopPath(pts, 0.45)),
+    loopPaths: (() => {
+      const skip = blockedLoops(t);
+      return t.loops.filter((_, i) => !skip.has(i)).map((pts) => loopPath(pts, 0.45));
+    })(),
     crossings,
     w: U * (0.22 + (opts.band / 100) * 0.4),
     ow: Math.max(1.5, U * 0.07),
@@ -625,6 +729,7 @@ function initCeltic() {
   loadSettings();
   if (!readUrl()) {
     grid = makeGrid();
+    blk = blankBlk();
     st = blank();
     opts.single = opts.single !== false;
     randomKnot();

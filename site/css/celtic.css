@@ -32,3 +32,17 @@
 .panel.under h3 {
   margin-top: 4px;
 }
+
+#text {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0 0 12px;
+  font-family: inherit;
+  font-size: 16px;
+  padding: 5px 10px;
+  color: var(--input-text);
+  background-color: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-radius: 4px;
+  resize: vertical;
+}

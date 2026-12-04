@@ -65,6 +65,8 @@
 
     <script src="js/omg.js"></script>
     <script src="js/clipper.js"></script>
+    <script src="js/opentype.js"></script>
+    <script src="js/fonts.js"></script>
     <script src="js/laser-core.js"></script>
     <script src="js/celtic.js"></script>
   </head>
@@ -146,13 +148,14 @@
             <div class="btns">
               <button type="button" id="test-laser" class="ghost">Test</button>
               <button type="button" id="export-laser">Download laser SVG</button>
-              <label>Width <input type="number" id="laser-mm" value="200" min="1" step="1" style="width: 5em" /> mm</label>
-              <label>Bridge <input type="number" id="laser-bridge" value="1" min="0.1" step="0.1" style="width: 5em" /> mm</label>
+              <label>Width <input type="number" id="laser-mm" min="1" step="1" style="width: 5em" /> mm</label>
+              <label>Bridge <input type="number" id="laser-bridge" min="0.1" step="0.1" style="width: 5em" /> mm</label>
             </div>
             <p class="note" id="laser-size" style="margin: 10px 0 0"></p>
             <p class="note" id="laser-note" style="margin: 10px 0 0"></p>
             <p class="note" style="margin: 10px 0 0">
-              Cut lines run along the edge of every ribbon. The black borders stay as wood.
+              Cut lines run along the edge of every ribbon (red). The black borders stay as wood.
+              Text is a separate blue layer: choose cut or engrave in the laser software.
               Test shows a preview below the drawing.
             </p>
             <p class="note" style="margin: 10px 0 0">
@@ -234,6 +237,17 @@
             >
           </div>
 
+          <div class="panel">
+            <h3>Text</h3>
+            <textarea id="text" rows="3" placeholder="Text for the largest blocked area (Enter for a new line)"></textarea>
+            <div class="ctl">
+              <label for="font">Font</label>
+              <select id="font"></select>
+            </div>
+            <label class="opt">Margin <input type="number" id="text-margin" min="0" step="0.5" style="width: 5em" /> mm</label>
+            <p class="note" id="text-note" style="margin: 0"></p>
+          </div>
+
         </div>
       </div>
 
@@ -281,9 +295,9 @@
           with MIT license.
         </p>
         <p>
-          Had fun browsing the app?
-          <a href="https://github.com/sponsors/evoluteur"
-            >Buy me a coffee by becoming a sponsor</a
+          The original page can be found at
+          <a href="https://evoluteur.github.io/celtic-knot-maker/"
+            >evoluteur.github.io/celtic-knot-maker</a
           >.
         </p>
         <p>
@@ -297,6 +311,10 @@
             >Labyrinth Maker</a
           >. See them all on
           <a href="https://evoluteur.github.io/esoterica.html">Esoterica</a>.
+        </p>
+        <p>
+          Blocked cells, laser cutter preparation and text input were added
+          by David Heremans, assisted by AI for the javascript coding.
         </p>
         <p class="copyright">
           &#169; 2026

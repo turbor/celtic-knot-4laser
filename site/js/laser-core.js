@@ -10,8 +10,10 @@
 //   crossings: [[a, b], ...] end points of the over band at every crossing,
 //   w: ribbon width, ow: black border width, vw/vh: drawing size,
 //   widthMm: optional output width in mm,
-//   bridgeMm: optional width of the wood bridge between an under ribbon end and the over ribbon (needs widthMm)
+//   bridgeMm: optional width of the wood bridge between an under ribbon end and the over ribbon (needs widthMm),
+//   textPolys: optional text outlines, [[[x, y], ...], ...] in drawing units
 // }
+// The text goes into its own blue path, so the laser software can cut or engrave it.
 (function (root) {
   const S = 1000; // clipper wants integers
 
@@ -40,6 +42,16 @@
     }
     pts.pop(); // closing point equals the first
     return pts;
+  }
+
+  // the text merged into outlines; every hole (the inside of an O, A, e...) falls out when the text is cut
+  function textOutline(polys, C) {
+    const NZ = C.PolyFillType.pftNonZero;
+    const c = new C.Clipper();
+    c.AddPaths(polys.map((p) => p.map(([x, y]) => ({ X: Math.round(x * S), Y: Math.round(y * S) }))), C.PolyType.ptSubject, true);
+    const out = new C.Paths();
+    c.Execute(C.ClipType.ctUnion, out, NZ, NZ);
+    return { paths: out, holes: out.filter((p) => !C.Clipper.Orientation(p)).length };
   }
 
   function buildLaserSvg(k, C) {
@@ -85,17 +97,22 @@
     c2.Execute(C.ClipType.ctDifference, board, NZ, NZ);
     const boardPieces = board.filter((p) => C.Clipper.Orientation(p)).length;
 
-    let cut = "";
-    for (const p of ribbons) cut += "M" + p.map((q) => f(q.X / S) + " " + f(q.Y / S)).join("L") + "Z";
+    const pathData = (paths) => paths.map((p) => "M" + p.map((q) => f(q.X / S) + " " + f(q.Y / S)).join("L") + "Z").join("");
+    const cut = pathData(ribbons);
+    const text = k.textPolys && k.textPolys.length ? textOutline(k.textPolys, C) : null;
     const mm = k.widthMm;
     const size = mm ? ` width="${mm}mm" height="${f((vh / vw) * mm)}mm"` : ` width="${f(vw)}" height="${f(vh)}"`;
     const svg =
       `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${f(vw)} ${f(vh)}"${size}>` +
       `<path id="cut" fill="#ff0000" fill-rule="evenodd" stroke="#ff0000" stroke-width="0.1" vector-effect="non-scaling-stroke" d="${cut}"/>` +
+      (text ? `<path id="text" fill="#0000ff" fill-rule="evenodd" stroke="#0000ff" stroke-width="0.1" vector-effect="non-scaling-stroke" d="${pathData(text.paths)}"/>` : "") +
       `</svg>`;
-    return { svg, ribbons: ribbons.length, boardPieces, strands: k.loopPaths.length, bridgeMm: mm ? (ow * mm) / vw : null };
+    return {
+      svg, ribbons: ribbons.length, boardPieces, strands: k.loopPaths.length, bridgeMm: mm ? (ow * mm) / vw : null,
+      textHoles: text ? text.holes : null,
+    };
   }
 
-  if (typeof module !== "undefined" && module.exports) module.exports = { buildLaserSvg };
-  else root.buildLaserSvg = buildLaserSvg;
+  if (typeof module !== "undefined" && module.exports) module.exports = { buildLaserSvg, textOutline };
+  else (root.buildLaserSvg = buildLaserSvg), (root.textOutline = textOutline);
 })(typeof self !== "undefined" ? self : this);

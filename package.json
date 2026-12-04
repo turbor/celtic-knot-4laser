@@ -10,6 +10,7 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "clipper-lib": "^6.4.2"
+    "clipper-lib": "^6.4.2",
+    "opentype.js": "^2.0.0"
   }
 }

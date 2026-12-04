@@ -89,6 +89,11 @@ const opts = {
   flip: false, // swap over and under
   density: 40,
   single: true,
+  laserMm: 200, // width of the laser design
+  bridgeMm: 1, // wood left between an under ribbon end and the over ribbon
+  text: "", // goes into the largest rectangle of blocked cells
+  font: "Allerta Stencil",
+  textMargin: 3, // mm between the text and the ribbons
 };
 let grid = null;
 let st = null;
@@ -322,6 +327,98 @@ function randomKnot() {
   update();
 }
 
+// ---------------------------------------------------------------- text in the blocked area
+
+// the largest rectangle of blocked cells, [i0, j0, i1, j1] (inclusive), or null
+function largestBlock() {
+  const { cw, ch } = grid, h = new Array(cw).fill(0);
+  let best = null, area = 0;
+  for (let j = 0; j < ch; j++) {
+    for (let i = 0; i < cw; i++) h[i] = blk[j * cw + i] ? h[i] + 1 : 0;
+    // the biggest rectangle standing on row j: columns of blocked cells as a histogram
+    const stack = [];
+    for (let i = 0; i <= cw; i++) {
+      const hi = i < cw ? h[i] : 0;
+      while (stack.length && h[stack[stack.length - 1]] >= hi) {
+        const height = h[stack.pop()], left = stack.length ? stack[stack.length - 1] + 1 : 0;
+        if (height * (i - left) > area) (area = height * (i - left)), (best = [left, j - height + 1, i - 1, j]);
+      }
+      stack.push(i);
+    }
+  }
+  return best;
+}
+
+const fontCache = {};
+const fontList = () => globalThis.KNOT_FONTS || [];
+function getFont(name) {
+  const f = fontList().find((x) => x.name === name);
+  if (!f || typeof opentype === "undefined") return null;
+  if (!fontCache[name]) fontCache[name] = opentype.parse(Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0)).buffer);
+  return fontCache[name];
+}
+// glyph outlines (opentype.js path commands) as polygons
+function flattenCommands(cmds) {
+  const polys = [];
+  let cur = null, x = 0, y = 0;
+  for (const c of cmds) {
+    if (c.type === "M") polys.push((cur = [[c.x, c.y]]));
+    else if (c.type === "L") cur.push([c.x, c.y]);
+    else if (c.type === "Q")
+      for (let i = 1; i <= 8; i++) {
+        const u = i / 8, v = 1 - u;
+        cur.push([v * v * x + 2 * v * u * c.x1 + u * u * c.x, v * v * y + 2 * v * u * c.y1 + u * u * c.y]);
+      }
+    else if (c.type === "C")
+      for (let i = 1; i <= 8; i++) {
+        const u = i / 8, v = 1 - u;
+        cur.push([
+          v * v * v * x + 3 * v * v * u * c.x1 + 3 * v * u * u * c.x2 + u * u * u * c.x,
+          v * v * v * y + 3 * v * v * u * c.y1 + 3 * v * u * u * c.y2 + u * u * u * c.y,
+        ]);
+      }
+    if (c.type !== "Z") (x = c.x), (y = c.y);
+  }
+  return polys.filter((p) => p.length > 2);
+}
+// The text, centred line by line, scaled to fill the largest blocked rectangle
+// (keeping its proportions). The ribbons reach w/2 into the blocked cells, so the
+// margin counts from there. Returns { polys, wMm, hMm } or { error }.
+function textShape() {
+  if (!opts.text.trim()) return null;
+  const font = getFont(opts.font);
+  if (!font) return { error: `Font "${opts.font}" is not available.` };
+  const box = largestBlock();
+  if (!box) return { error: "Block some cells to make room for the text." };
+  const size = 100, lh = ((font.ascender - font.descender) / font.unitsPerEm) * size;
+  const polys = [];
+  opts.text.replace(/\s+$/, "").split("\n").forEach((line, n) => {
+    const p = font.getPath(line, -font.getAdvanceWidth(line, size) / 2, n * lh, size);
+    polys.push(...flattenCommands(p.commands));
+  });
+  if (!polys.length) return null;
+  const xs = polys.flat().map((p) => p[0]), ys = polys.flat().map((p) => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+
+  const vw = grid.W * U + 2 * M;
+  const unit = opts.laserMm > 0 ? vw / opts.laserMm : 0; // drawing units per mm
+  const inset = (U * (0.22 + (opts.band / 100) * 0.4)) / 2 + (opts.textMargin || 0) * unit;
+  const [i0, j0, i1, j1] = box;
+  const [bx0, by0] = P(2 * i0, 2 * j0), [bx1, by1] = P(2 * i1 + 2, 2 * j1 + 2);
+  const bw = bx1 - bx0 - 2 * inset, bh = by1 - by0 - 2 * inset;
+  if (bw <= 0 || bh <= 0) return { error: "The margin is too big for the blocked area." };
+  const k = Math.min(bw / (x1 - x0), bh / (y1 - y0));
+  const tx = (bx0 + bx1) / 2 - (k * (x0 + x1)) / 2, ty = (by0 + by1) / 2 - (k * (y0 + y1)) / 2;
+  // characters the font has no glyph for (drawn as an empty box)
+  const missing = [...new Set(opts.text.replace(/\s/g, ""))].filter((c) => font.charToGlyph(c).index === 0).join("");
+  return {
+    missing,
+    polys: polys.map((p) => p.map(([x, y]) => [tx + k * x, ty + k * y])),
+    wMm: unit ? (k * (x1 - x0)) / unit : null,
+    hMm: unit ? (k * (y1 - y0)) / unit : null,
+  };
+}
+
 // ---------------------------------------------------------------- drawing
 
 const f1 = (v) => Math.round(v * 10) / 10;
@@ -382,6 +479,9 @@ function svgMarkup(forExport) {
     );
   }
   s += "</g>";
+  const tx = textShape();
+  if (tx && tx.polys)
+    s += `<path fill="${L.edge}" d="${tx.polys.map((p) => "M" + p.map(([x, y]) => `${f1(x)} ${f1(y)}`).join("L") + "Z").join("")}"/>`;
   if (!forExport && opts.grid) {
     s += `<g class="blocked">`;
     for (let c = 0; c < blk.length; c++)
@@ -556,7 +656,8 @@ function decodeBlk(str) {
 }
 function writeUrl() {
   const b = blockedCount() ? `&b=${encodeBlk()}` : "";
-  history.replaceState(null, "", `#cols=${opts.cols}&rows=${opts.rows}&k=${encode()}${b}`);
+  const t = opts.text ? `&f=${encodeURIComponent(opts.font)}&t=${encodeURIComponent(opts.text)}` : "";
+  history.replaceState(null, "", `#cols=${opts.cols}&rows=${opts.rows}&k=${encode()}${b}${t}`);
 }
 function readUrl() {
   const q = new URLSearchParams(location.hash.slice(1));
@@ -566,6 +667,8 @@ function readUrl() {
   opts.rows = r;
   grid = makeGrid();
   blk = decodeBlk(q.get("b"));
+  opts.text = q.get("t") || "";
+  if (q.get("f")) opts.font = q.get("f");
   st = decode(q.get("k"));
   if (st) applyBlocks(st);
   return !!st;
@@ -576,8 +679,8 @@ function readUrl() {
 const LS = "celtic-knot-maker";
 function saveSettings() {
   try {
-    const { look, style, sym, band, colors, grid: gr, flip, density, single } = opts;
-    localStorage.setItem(LS, JSON.stringify({ look, style, sym, band, colors, grid: gr, flip, density, single }));
+    const { look, style, sym, band, colors, grid: gr, flip, density, single, laserMm, bridgeMm, font, textMargin } = opts;
+    localStorage.setItem(LS, JSON.stringify({ look, style, sym, band, colors, grid: gr, flip, density, single, laserMm, bridgeMm, font, textMargin }));
   } catch (e) {}
 }
 function loadSettings() {
@@ -677,19 +780,28 @@ function laserKnot() {
     ow: Math.max(1.5, U * 0.07),
     vw: grid.W * U + 2 * M,
     vh: grid.H * U + 2 * M,
-    widthMm: null,
+    widthMm: opts.laserMm > 0 ? opts.laserMm : null,
+    bridgeMm: opts.bridgeMm > 0 ? opts.bridgeMm : null,
+    textPolys: (textShape() || {}).polys || null,
   };
 }
-function laserOpts() {
-  const k = laserKnot();
-  const mm = parseFloat($e("laser-mm").value);
-  k.widthMm = mm > 0 ? mm : null;
-  const br = parseFloat($e("laser-bridge").value);
-  k.bridgeMm = br > 0 ? br : null;
-  return k;
+const laserOpts = laserKnot;
+// the text box: its size, and whether letter insides would fall out when cut
+function textInfo() {
+  const tx = textShape();
+  let msg = "Type text to place it in the largest rectangle of blocked cells.";
+  if (tx && tx.error) msg = tx.error;
+  else if (tx) {
+    const holes = textOutline(tx.polys, ClipperLib).holes;
+    msg = (tx.wMm ? `Text size: ${tx.wMm.toFixed(1)} x ${tx.hMm.toFixed(1)} mm.` : "Text placed.") +
+      (holes ? ` Warning: ${holes} letter inside(s) fall out if you cut the text. Engrave it, or use a stencil font.` : " No letter insides fall out when cut.") +
+      (tx.missing ? ` Warning: this font has no "${tx.missing}".` : "");
+  }
+  $e("text-note").textContent = msg;
 }
 // size of the design in mm; any change to knot or settings makes an earlier test result stale
 function laserInfo() {
+  textInfo();
   const k = laserOpts();
   $e("laser-size").textContent = k.widthMm
     ? `Design size: ${k.widthMm} x ${(Math.round((k.vh / k.vw) * k.widthMm * 10) / 10)} mm (width x height).`
@@ -703,6 +815,7 @@ function laserResult() {
     r.boardPieces === 1
       ? `OK: ${r.ribbons} ribbon outlines. The board stays in one piece.` + (r.bridgeMm ? ` Bridges are ${r.bridgeMm.toFixed(2)} mm wide.` : "")
       : `Warning: the board falls into ${r.boardPieces} pieces. Make the bands narrower or change the knot.`;
+  if (r.textHoles) $e("laser-note").textContent += ` Text: ${r.textHoles} letter inside(s) fall out if cut (blue layer).`;
   $e("laser-preview").innerHTML = r.svg;
   $e("laser-preview-panel").hidden = false;
   return r;
@@ -769,8 +882,24 @@ function initCeltic() {
   $e("export-svg").addEventListener("click", saveSvg);
   $e("export-laser").addEventListener("click", saveLaser);
   $e("test-laser").addEventListener("click", laserResult);
-  $e("laser-mm").addEventListener("input", laserInfo);
-  $e("laser-bridge").addEventListener("input", laserInfo);
+  // laser and text settings; the width also sets the text margin, so redraw
+  const numCtl = (id, key) => {
+    $e(id).value = opts[key];
+    $e(id).addEventListener("input", () => {
+      opts[key] = parseFloat($e(id).value) || 0;
+      saveSettings();
+      render();
+    });
+  };
+  numCtl("laser-mm", "laserMm");
+  numCtl("laser-bridge", "bridgeMm");
+  numCtl("text-margin", "textMargin");
+  if (!fontList().some((f) => f.name === opts.font) && fontList().length) opts.font = fontList()[0].name;
+  $e("font").innerHTML = fontList().map((f) => `<option>${f.name}</option>`).join("");
+  $e("font").value = opts.font;
+  $e("font").addEventListener("change", () => ((opts.font = $e("font").value), update()));
+  $e("text").value = opts.text;
+  $e("text").addEventListener("input", () => ((opts.text = $e("text").value), update()));
   const k = $e("knot");
   k.addEventListener("pointerdown", down);
   k.addEventListener("pointermove", move);

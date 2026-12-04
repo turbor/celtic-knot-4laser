@@ -19,6 +19,8 @@ Options:
   -w, --width-mm N   width of the SVG in millimetres (number > 0). Default: pixel units
   -g, --bridge-mm N  width of the wood bridge between an under ribbon end and the over ribbon,
                      in mm (number > 0, needs --width-mm). Default: 1
+  -m, --margin-mm N  space between text and ribbons in mm (number >= 0). Default: 3
+                     (the text itself comes from the URL: t= text, f= font)
   -b, --band N       band width setting of the site, 0-100 in steps of 5. Default: 60
   -f, --flip         swap over and under (the site's "flip" setting)
   -h, --help         show this help
@@ -30,7 +32,7 @@ EOF
 
 die() { echo "error: $*" >&2; echo >&2; usage >&2; exit 1; }
 
-width=""; bridge=1; band=60; flip=0; pos=()
+width=""; bridge=1; margin=3; band=60; flip=0; pos=()
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -38,6 +40,7 @@ while [ $# -gt 0 ]; do
     -f|--flip) flip=1; shift ;;
     -w|--width-mm) [ $# -ge 2 ] || die "$1 needs a value"; width="$2"; shift 2 ;;
     -g|--bridge-mm) [ $# -ge 2 ] || die "$1 needs a value"; bridge="$2"; shift 2 ;;
+    -m|--margin-mm) [ $# -ge 2 ] || die "$1 needs a value"; margin="$2"; shift 2 ;;
     -b|--band) [ $# -ge 2 ] || die "$1 needs a value"; band="$2"; shift 2 ;;
     -*) die "unknown option: $1" ;;
     *) pos+=("$1"); shift ;;
@@ -67,10 +70,12 @@ fi
 [[ "$bridge" =~ ^[0-9]+([.][0-9]+)?$ ]] && awk "BEGIN{exit !($bridge > 0)}" \
   || die "--bridge-mm must be a number > 0, got '$bridge'"
 
+[[ "$margin" =~ ^[0-9]+([.][0-9]+)?$ ]] || die "--margin-mm must be a number >= 0, got '$margin'"
+
 command -v node >/dev/null || die "node is not installed"
 [ -d "$DIR/node_modules/clipper-lib" ] || die "missing dependency, run: (cd '$DIR' && npm install)"
 
-cmd=(node "$DIR/laser-svg.js" "$url" "$out" --band "$band" --bridge-mm "$bridge")
+cmd=(node "$DIR/laser-svg.js" "$url" "$out" --band "$band" --bridge-mm "$bridge" --margin-mm "$margin")
 [ "$flip" -eq 1 ] && cmd+=(--flip)
 [ -n "$width" ] && cmd+=(--width-mm "$width")
 "${cmd[@]}"
